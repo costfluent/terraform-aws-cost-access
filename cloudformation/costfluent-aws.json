@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Grants Costfluent read-only access to this account's cost data and, in a management account, creates the FOCUS 1.2 and carbon emissions Data Exports Costfluent reads, in a bucket the stack creates or one you already have. Costfluent issues every parameter; open it from the Costfluent console.",
+  "Description": "Grants Costfluent read-only access to this account's cost data and, in a management account, creates the FOCUS 1.2, carbon emissions and Amazon Bedrock caller Data Exports Costfluent reads, in a bucket the stack creates or one you already have. Costfluent issues every parameter; open it from the Costfluent console.",
   "Metadata": {
     "AWS::CloudFormation::Interface": {
       "ParameterGroups": [
@@ -23,8 +23,11 @@
             "CreateCostExport",
             "BucketName",
             "ExportName",
+            "TimeGranularity",
             "CarbonExportName",
-            "CreateCarbonExport"
+            "CreateCarbonExport",
+            "BedrockCallerExportName",
+            "CreateBedrockCallerExport"
           ]
         },
         {
@@ -64,7 +67,7 @@
     },
     "CreateCostExport": {
       "Type": "String",
-      "Description": "true creates the bucket and a daily FOCUS 1.2 Data Export, which in a member account holds only that account's cost; false connects through Cost Explorer only, for example where a service control policy blocks Data Exports.",
+      "Description": "true creates the bucket and a daily or hourly (TimeGranularity) FOCUS 1.2 Data Export, which in a member account holds only that account's cost; false connects through Cost Explorer only, for example where a service control policy blocks Data Exports.",
       "AllowedValues": [
         "true",
         "false"
@@ -81,6 +84,15 @@
       "Description": "The Data Export to create or, when ExportExists is true, the one you already have. A Data Export's name is unique in the account, so Costfluent issues one for each connection.",
       "AllowedPattern": "^[A-Za-z0-9_-]{1,128}$"
     },
+    "TimeGranularity": {
+      "Type": "String",
+      "Description": "How finely the FOCUS 1.2 Data Export the stack creates prices each line: DAILY, one row per line and day, or HOURLY, one per line and hour, which Costfluent can show hour by hour and which holds up to 24 times the rows in the bucket. Ignored when ExportExists is true.",
+      "AllowedValues": [
+        "DAILY",
+        "HOURLY"
+      ],
+      "Default": "DAILY"
+    },
     "CarbonExportName": {
       "Type": "String",
       "Description": "The carbon emissions Data Export to create when CreateCarbonExport is true. A Data Export's name is unique in the account, so Costfluent issues one for each connection; the default is the name earlier stacks created, which an update keeps.",
@@ -90,6 +102,21 @@
     "CreateCarbonExport": {
       "Type": "String",
       "Description": "true to also export the account's carbon emissions, which needs sustainability:GetCarbonFootprintSummary; false to connect cost without them; set false if the stack fails on CarbonExport.",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Default": "true"
+    },
+    "BedrockCallerExportName": {
+      "Type": "String",
+      "Description": "The Amazon Bedrock caller Data Export to create when CreateBedrockCallerExport is true: CUR 2.0 with caller identity, Bedrock rows only, which Costfluent reads to split Bedrock cost by the IAM role or user that called the model. A Data Export's name is unique in the account, so Costfluent issues one for each connection; empty, the default a stack made from an earlier template takes on update, creates none.",
+      "Default": "",
+      "AllowedPattern": "^$|^[A-Za-z0-9_-]{1,128}$"
+    },
+    "CreateBedrockCallerExport": {
+      "Type": "String",
+      "Description": "true to also export Amazon Bedrock cost by caller (IAM principal); false to skip it.",
       "AllowedValues": [
         "true",
         "false"
@@ -119,7 +146,7 @@
     },
     "ExportExists": {
       "Type": "String",
-      "Description": "true reads a Data Export you already deliver to s3://<BucketName>/<ExportPrefix>/<ExportName>/ instead of creating one, and needs BucketExists true. It must be FOCUS 1.2 with AWS columns, every column, daily.",
+      "Description": "true reads a Data Export you already deliver to s3://<BucketName>/<ExportPrefix>/<ExportName>/ instead of creating one, and needs BucketExists true. It must be FOCUS 1.2 with AWS columns, every column, daily or hourly.",
       "AllowedValues": [
         "true",
         "false"
@@ -210,6 +237,33 @@
               "Ref": "CreateCarbonExport"
             },
             "true"
+          ]
+        }
+      ]
+    },
+    "CreateBedrockCallers": {
+      "Fn::And": [
+        {
+          "Condition": "CreateExport"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "CreateBedrockCallerExport"
+            },
+            "true"
+          ]
+        },
+        {
+          "Fn::Not": [
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "BedrockCallerExportName"
+                },
+                ""
+              ]
+            }
           ]
         }
       ]
@@ -489,7 +543,9 @@
             "QueryStatement": "SELECT AvailabilityZone, BilledCost, BillingAccountId, BillingAccountName, BillingAccountType, BillingCurrency, BillingPeriodEnd, BillingPeriodStart, CapacityReservationId, CapacityReservationStatus, ChargeCategory, ChargeClass, ChargeDescription, ChargeFrequency, ChargePeriodEnd, ChargePeriodStart, CommitmentDiscountCategory, CommitmentDiscountId, CommitmentDiscountName, CommitmentDiscountQuantity, CommitmentDiscountStatus, CommitmentDiscountType, CommitmentDiscountUnit, ConsumedQuantity, ConsumedUnit, ContractedCost, ContractedUnitPrice, EffectiveCost, InvoiceId, InvoiceIssuerName, ListCost, ListUnitPrice, PricingCategory, PricingCurrency, PricingCurrencyContractedUnitPrice, PricingCurrencyEffectiveCost, PricingCurrencyListUnitPrice, PricingQuantity, PricingUnit, ProviderName, PublisherName, RegionId, RegionName, ResourceId, ResourceName, ResourceType, ServiceCategory, ServiceName, ServiceSubcategory, SkuId, SkuMeter, SkuPriceDetails, SkuPriceId, SubAccountId, SubAccountName, SubAccountType, Tags, x_Discounts, x_Operation, x_ServiceCode FROM FOCUS_1_2_AWS",
             "TableConfigurations": {
               "FOCUS_1_2_AWS": {
-                "TIME_GRANULARITY": "DAILY"
+                "TIME_GRANULARITY": {
+                  "Ref": "TimeGranularity"
+                }
               }
             }
           },
@@ -562,6 +618,61 @@
                 "Overwrite": "OVERWRITE_REPORT",
                 "Format": "PARQUET",
                 "Compression": "PARQUET",
+                "OutputType": "CUSTOM"
+              }
+            }
+          },
+          "RefreshCadence": {
+            "Frequency": "SYNCHRONOUS"
+          }
+        }
+      }
+    },
+    "BedrockCallerExport": {
+      "Type": "AWS::BCMDataExports::Export",
+      "Condition": "CreateBedrockCallers",
+      "DependsOn": "ExportBucketReady",
+      "Properties": {
+        "Export": {
+          "Name": {
+            "Ref": "BedrockCallerExportName"
+          },
+          "Description": "Amazon Bedrock cost by caller for Costfluent.",
+          "DataQuery": {
+            "QueryStatement": "SELECT line_item_usage_start_date, line_item_usage_account_id, line_item_product_code, line_item_usage_type, line_item_operation, line_item_line_item_type, line_item_unblended_cost, line_item_resource_id, line_item_iam_principal, tags FROM COST_AND_USAGE_REPORT WHERE line_item_product_code IN ('AmazonBedrock', 'AmazonBedrockService', 'AmazonBedrockFoundationModels')",
+            "TableConfigurations": {
+              "COST_AND_USAGE_REPORT": {
+                "TIME_GRANULARITY": "DAILY",
+                "INCLUDE_RESOURCES": "TRUE",
+                "INCLUDE_IAM_PRINCIPAL_DATA": "TRUE",
+                "INCLUDE_SPLIT_COST_ALLOCATION_DATA": "FALSE",
+                "INCLUDE_MANUAL_DISCOUNT_COMPATIBILITY": "FALSE"
+              }
+            }
+          },
+          "DestinationConfigurations": {
+            "S3Destination": {
+              "S3Bucket": {
+                "Fn::If": [
+                  "CreateBucket",
+                  {
+                    "Ref": "ExportBucket"
+                  },
+                  {
+                    "Ref": "BucketName"
+                  }
+                ]
+              },
+              "S3Prefix": {
+                "Ref": "ExportPrefix"
+              },
+              "S3Region": {
+                "Ref": "BucketRegion"
+              },
+              "S3OutputConfigurations": {
+                "Overwrite": "OVERWRITE_REPORT",
+                "Format": "TEXT_OR_CSV",
+                "Compression": "GZIP",
                 "OutputType": "CUSTOM"
               }
             }
@@ -658,6 +769,24 @@
             },
             ""
           ]
+        },
+        "BedrockCallerExportName": {
+          "Fn::If": [
+            "CreateBedrockCallers",
+            {
+              "Ref": "BedrockCallerExportName"
+            },
+            ""
+          ]
+        },
+        "BedrockCallerExportArn": {
+          "Fn::If": [
+            "CreateBedrockCallers",
+            {
+              "Ref": "BedrockCallerExport"
+            },
+            ""
+          ]
         }
       }
     }
@@ -691,6 +820,13 @@
       "Description": "The carbon emissions Data Export Costfluent reads.",
       "Value": {
         "Ref": "CarbonExportName"
+      }
+    },
+    "BedrockCallerExportName": {
+      "Condition": "CreateBedrockCallers",
+      "Description": "The Amazon Bedrock caller Data Export Costfluent reads.",
+      "Value": {
+        "Ref": "BedrockCallerExportName"
       }
     }
   }

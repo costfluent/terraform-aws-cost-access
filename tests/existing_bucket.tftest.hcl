@@ -38,12 +38,12 @@ run "an_existing_bucket_gets_the_exports_and_nothing_else" {
 
   assert {
     condition = alltrue([
-      for export in [aws_bcmdataexports_export.focus[0], aws_bcmdataexports_export.carbon[0]] :
+      for export in [aws_bcmdataexports_export.focus[0], aws_bcmdataexports_export.carbon[0], aws_bcmdataexports_export.bedrock_callers[0]] :
       export.export[0].destination_configurations[0].s3_destination[0].s3_bucket == "acme-finops" &&
       export.export[0].destination_configurations[0].s3_destination[0].s3_region == "eu-central-1" &&
       export.export[0].destination_configurations[0].s3_destination[0].s3_prefix == "finops/costfluent"
     ])
-    error_message = "The FOCUS and carbon exports must write to the named bucket, in its region, under the given prefix."
+    error_message = "The FOCUS, carbon and Bedrock caller exports must write to the named bucket, in its region, under the given prefix."
   }
 
   assert {
@@ -64,6 +64,7 @@ run "an_existing_bucket_gets_the_exports_and_nothing_else" {
       export_prefix        = "finops/costfluent"
       export_name          = "costfluent-focus"
       carbon_export_name   = "costfluent-carbon"
+      bedrock_export_name  = "costfluent-bedrock-callers"
     }
     error_message = "The settings must carry the named bucket, its region and the prefix, where Costfluent reads."
   }
@@ -86,9 +87,11 @@ run "an_existing_export_is_read_and_not_created" {
     condition = alltrue([
       length(aws_bcmdataexports_export.carbon) == 1,
       aws_bcmdataexports_export.carbon[0].export[0].destination_configurations[0].s3_destination[0].s3_prefix == "finops/costfluent",
+      length(aws_bcmdataexports_export.bedrock_callers) == 1,
+      aws_bcmdataexports_export.bedrock_callers[0].export[0].destination_configurations[0].s3_destination[0].s3_prefix == "finops/costfluent",
       length(aws_iam_role_policy.costfluent_export_read) == 1,
     ])
-    error_message = "The carbon export and the read grant must still be created beside an existing FOCUS export."
+    error_message = "The carbon and Bedrock caller exports and the read grant must still be created beside an existing FOCUS export."
   }
 
   assert {
