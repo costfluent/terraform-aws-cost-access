@@ -24,11 +24,12 @@ run "the_longest_names_each_input_allows_are_accepted" {
   command = plan
 
   variables {
-    costfluent_principal_arn = "arn:aws-us-gov:iam::123456789012:role/service-role/costfluent-connector"
-    cost_export_bucket_name  = join("", ["a", join("", [for i in range(61) : "b"]), "c"])
-    role_name                = join("", [for i in range(64) : "r"])
-    export_name              = join("", [for i in range(128) : "f"])
-    carbon_export_name       = join("", [for i in range(128) : "c"])
+    costfluent_principal_arn   = "arn:aws-us-gov:iam::123456789012:role/service-role/costfluent-connector"
+    cost_export_bucket_name    = join("", ["a", join("", [for i in range(61) : "b"]), "c"])
+    role_name                  = join("", [for i in range(64) : "r"])
+    export_name                = join("", [for i in range(128) : "f"])
+    carbon_export_name         = join("", [for i in range(128) : "c"])
+    bedrock_caller_export_name = join("", [for i in range(128) : "b"])
   }
 
   assert {
@@ -37,6 +38,7 @@ run "the_longest_names_each_input_allows_are_accepted" {
       length(aws_s3_bucket.export[0].bucket) == 63,
       length(aws_bcmdataexports_export.focus[0].export[0].name) == 128,
       length(aws_bcmdataexports_export.carbon[0].export[0].name) == 128,
+      length(aws_bcmdataexports_export.bedrock_callers[0].export[0].name) == 128,
     ])
     error_message = "A 64-character role name, a 63-character bucket name and 128-character export names are within AWS's limits and must be accepted as given."
   }
@@ -152,6 +154,26 @@ run "an_empty_export_name_is_refused" {
   expect_failures = [var.export_name]
 }
 
+run "a_monthly_time_granularity_is_refused" {
+  command = plan
+
+  variables {
+    time_granularity = "MONTHLY"
+  }
+
+  expect_failures = [var.time_granularity]
+}
+
+run "a_lower_case_time_granularity_is_refused" {
+  command = plan
+
+  variables {
+    time_granularity = "hourly"
+  }
+
+  expect_failures = [var.time_granularity]
+}
+
 run "a_carbon_export_name_with_a_slash_is_refused" {
   command = plan
 
@@ -162,11 +184,22 @@ run "a_carbon_export_name_with_a_slash_is_refused" {
   expect_failures = [var.carbon_export_name]
 }
 
+run "a_bedrock_caller_export_name_with_a_slash_is_refused" {
+  command = plan
+
+  variables {
+    bedrock_caller_export_name = "finops/bedrock"
+  }
+
+  expect_failures = [var.bedrock_caller_export_name]
+}
+
 run "a_focus_export_outside_us_east_1_is_refused" {
   command = plan
 
   variables {
-    carbon_export_name = ""
+    carbon_export_name         = ""
+    bedrock_caller_export_name = ""
   }
 
   override_data {
@@ -185,8 +218,9 @@ run "a_carbon_export_outside_us_east_1_is_refused" {
   command = plan
 
   variables {
-    cost_export_bucket_exists = true
-    cost_export_exists        = true
+    cost_export_bucket_exists  = true
+    cost_export_exists         = true
+    bedrock_caller_export_name = ""
   }
 
   override_data {
@@ -197,4 +231,25 @@ run "a_carbon_export_outside_us_east_1_is_refused" {
   }
 
   expect_failures = [aws_bcmdataexports_export.carbon]
+}
+
+# An existing FOCUS export and no carbon export leave the Bedrock caller export the only one the
+# module creates, so this run reaches its own region precondition and no other.
+run "a_bedrock_caller_export_outside_us_east_1_is_refused" {
+  command = plan
+
+  variables {
+    cost_export_bucket_exists = true
+    cost_export_exists        = true
+    carbon_export_name        = ""
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = {
+      region = "eu-central-1"
+    }
+  }
+
+  expect_failures = [aws_bcmdataexports_export.bedrock_callers]
 }

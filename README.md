@@ -4,8 +4,9 @@ Grants [Costfluent](https://costfluent.com) read-only access to an AWS account's
 
 The module creates an IAM role that Costfluent's connector role assumes, proving intent with the
 external ID Costfluent issues to your organization. In a management (or standalone) account it
-also creates a private S3 bucket, a daily FOCUS 1.2 Data Export into it, and a monthly carbon
-emissions Data Export beside it, which is what Costfluent reads; or it delivers the exports to a
+also creates a private S3 bucket, a daily (or hourly) FOCUS 1.2 Data Export into it, a monthly carbon
+emissions Data Export and a daily Amazon Bedrock caller Data Export beside it, which is what
+Costfluent reads; or it delivers the exports to a
 bucket you already have, or reads a FOCUS 1.2 export that bucket already receives
 ([A bucket you already have](#a-bucket-you-already-have)). In a member account whose management
 account you do not connect, it creates only the role, and Costfluent reads the account's cost from
@@ -41,7 +42,7 @@ data "costfluent_aws_provider_info" "this" {}
 
 module "costfluent" {
   source  = "costfluent/cost-access/aws"
-  version = "~> 0.5"
+  version = "~> 0.6"
 
   costfluent_principal_arn = data.costfluent_aws_provider_info.this.principal_arn
   external_id              = data.costfluent_aws_provider_info.this.external_id
@@ -74,7 +75,9 @@ the bucket into the console.
 | `export_prefix` | Prefix the exports are delivered under, and the only one the role reads objects in. | `string` | `"costfluent"` |
 | `export_name` | Name of the Data Export, or of the one you already have. | `string` | `"costfluent-focus"` |
 | `cost_export_exists` | `true` reads a FOCUS 1.2 export the bucket already receives instead of creating one; needs `cost_export_bucket_exists`. | `bool` | `false` |
+| `time_granularity` | `DAILY` or `HOURLY`: how finely the FOCUS export the module creates prices each line. Hourly holds up to 24 times the rows. | `string` | `"DAILY"` |
 | `carbon_export_name` | Name of the carbon emissions Data Export. Empty creates none. | `string` | `"costfluent-carbon"` |
+| `bedrock_caller_export_name` | Name of the Amazon Bedrock caller Data Export. Empty creates none. | `string` | `"costfluent-bedrock-callers"` |
 | `role_name` | Name of the IAM role. | `string` | `"CostfluentBillingRole"` |
 | `role_path` | Path of the IAM role, for guardrails that require one; the role ARN carries it. | `string` | `"/"` |
 | `role_permissions_boundary_arn` | IAM managed policy set as the role's permissions boundary; it must allow the role's reads. Null sets none. | `string` | `null` |
@@ -86,7 +89,7 @@ the bucket into the console.
 |------|-------------|
 | `credentials` | `role_arn`, for `costfluent_provider`. |
 | `credentials_json` | The same map as JSON, for the Costfluent console. |
-| `settings` | `export_bucket`, `export_bucket_region`, `export_prefix`, `export_name` and, when the carbon export exists, `carbon_export_name`; empty in a member account. |
+| `settings` | `export_bucket`, `export_bucket_region`, `export_prefix`, `export_name` and, when those exports exist, `carbon_export_name` and `bedrock_export_name`; empty in a member account. |
 | `role_arn` | ARN of the role Costfluent assumes. |
 | `account_id` | Account the role was created in, to confirm you targeted the right one. |
 
@@ -122,13 +125,22 @@ with other tools, the role therefore sees their key names, never their files. Th
 
 ## The exports
 
-- **Table:** `FOCUS_1_2_AWS`, every column, daily granularity, CSV with GZIP, overwritten per
-  billing period, under `export_prefix` (`costfluent` by default), the only prefix the role may
-  read objects in.
+- **Table:** `FOCUS_1_2_AWS`, every column, daily granularity (hourly with
+  `time_granularity = "HOURLY"`, up to 24 times the rows), CSV with GZIP, overwritten per billing
+  period, under `export_prefix` (`costfluent` by default), the only prefix the role may read
+  objects in.
 - **Carbon:** `CARBON_EMISSIONS`, every column, Parquet, in the same bucket and prefix, so the role
   needs no further permission. AWS publishes each month's provider-reported estimates by the 21st
   of the next month and delivers history back to January 2022 on the first delivery. Applying this
   version over an earlier one adds the export; `carbon_export_name = ""` leaves it out.
+- **Bedrock callers:** `COST_AND_USAGE_REPORT` (CUR 2.0) with caller identity (IAM principal) and
+  resource IDs, daily, CSV with GZIP, only the rows of Amazon Bedrock's model offers and only the
+  columns that split them by caller, in the same bucket and prefix, so the role needs no further
+  permission. Costfluent splits the FOCUS export's Bedrock cost by the IAM role or user that made
+  the calls; the FOCUS export stays the source of every amount. AWS fills the caller from
+  2026-04-08. A table configuration cannot change once an export exists, so applying this version
+  over an earlier one adds a new export, and Costfluent learns its name from the `settings` output;
+  `bedrock_caller_export_name = ""` leaves it out.
 - **Bucket:** when the module creates it, private, public access blocked, SSE-S3, TLS required,
   and no expiry, so a later backfill still finds past months. Only AWS Data Exports may write to it.
 - **Timing:** AWS delivers the first export within 24 to 72 hours. Until then, and for months before
@@ -170,9 +182,9 @@ a bucket policy is one document and writing it would replace every statement alr
 
 - **An export already there** is read instead with `cost_export_exists = true` and its name in
   `export_name`. Costfluent reads `s3://<bucket>/<export_prefix>/<export_name>/`, so it must be a
-  FOCUS 1.2 export with AWS columns (`FOCUS_1_2_AWS`), every column, daily, CSV with GZIP,
-  delivered under that path. The carbon emissions export is still created beside it unless
-  `carbon_export_name = ""`.
+  FOCUS 1.2 export with AWS columns (`FOCUS_1_2_AWS`), every column, daily or hourly, CSV with GZIP,
+  delivered under that path. The carbon emissions and Bedrock caller exports are still created
+  beside it unless `carbon_export_name = ""` and `bedrock_caller_export_name = ""`.
 - **The bucket** must not be encrypted with a customer-managed KMS key: the role has no
   `kms:Decrypt`. A wrong region or a bucket policy that denies the role shows in Costfluent's Test
   connection, naming the bucket and region it could not read.

@@ -61,7 +61,7 @@ variable "export_prefix" {
 }
 
 variable "cost_export_exists" {
-  description = "true reads a FOCUS 1.2 Data Export you already deliver to s3://<cost_export_bucket_name>/<export_prefix>/<export_name>/ instead of creating one. It needs cost_export_bucket_exists, and the export must be FOCUS 1.2 with AWS columns, every column, daily."
+  description = "true reads a FOCUS 1.2 Data Export you already deliver to s3://<cost_export_bucket_name>/<export_prefix>/<export_name>/ instead of creating one. It needs cost_export_bucket_exists, and the export must be FOCUS 1.2 with AWS columns, every column, daily or hourly."
   type        = bool
   default     = false
 
@@ -82,6 +82,17 @@ variable "export_name" {
   }
 }
 
+variable "time_granularity" {
+  description = "How finely the FOCUS export the module creates prices each line: DAILY, one row per line and day, or HOURLY, one per line and hour, which Costfluent can show hour by hour and which holds up to 24 times the rows in the bucket. Ignored when cost_export_exists is true."
+  type        = string
+  default     = "DAILY"
+
+  validation {
+    condition     = contains(["DAILY", "HOURLY"], var.time_granularity)
+    error_message = "time_granularity must be DAILY or HOURLY."
+  }
+}
+
 variable "carbon_export_name" {
   description = "Name of the carbon emissions Data Export, created beside the FOCUS export when cost_export_bucket_name is set. Creating it needs sustainability:GetCarbonFootprintSummary. Empty creates none."
   type        = string
@@ -89,6 +100,17 @@ variable "carbon_export_name" {
 
   validation {
     condition     = var.carbon_export_name == "" || can(regex("^[A-Za-z0-9_-]{1,128}$", var.carbon_export_name))
+    error_message = "Must be empty or hold only letters, digits, '-' and '_'."
+  }
+}
+
+variable "bedrock_caller_export_name" {
+  description = "Name of the Amazon Bedrock caller Data Export (CUR 2.0 with caller identity, Bedrock rows only), created beside the FOCUS export when cost_export_bucket_name is set. Costfluent reads it to split Bedrock cost by the IAM role or user that called the model. Empty creates none."
+  type        = string
+  default     = "costfluent-bedrock-callers"
+
+  validation {
+    condition     = var.bedrock_caller_export_name == "" || can(regex("^[A-Za-z0-9_-]{1,128}$", var.bedrock_caller_export_name))
     error_message = "Must be empty or hold only letters, digits, '-' and '_'."
   }
 }

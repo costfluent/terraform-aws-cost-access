@@ -14,6 +14,7 @@ locals {
     export_prefix        = var.export_prefix
     export_name          = var.export_name
     carbon_export_name   = local.create_carbon_export ? var.carbon_export_name : null
+    bedrock_export_name  = local.create_bedrock_caller_export ? var.bedrock_caller_export_name : null
   } : {}
 }
 
@@ -28,7 +29,7 @@ output "credentials_json" {
 }
 
 output "settings" {
-  description = "Settings for costfluent_provider: where the FOCUS and carbon exports land. Empty in a member account."
+  description = "Settings for costfluent_provider: where the FOCUS, carbon and Bedrock caller exports land. Empty in a member account."
   # A setting the module did not create is left out rather than sent empty.
   value = { for key, value in local.settings : key => value if value != null }
 }

@@ -1,5 +1,5 @@
 # Grants Costfluent read-only access to one AWS account's cost data, and in a management account
-# creates the FOCUS 1.2 and carbon emissions Data Exports Costfluent reads.
+# creates the FOCUS 1.2, carbon emissions and Bedrock caller Data Exports Costfluent reads.
 #
 # Costfluent assumes this role from its connector role, proving intent with the external ID that
 # Costfluent issues to your organization (the costfluent_aws_provider_info data source). The role
@@ -57,6 +57,18 @@ locals {
     "total_scope_2_mbm_emissions_value", "total_scope_2_mbm_emissions_unit",
     "total_scope_3_lbm_emissions_value", "total_scope_3_lbm_emissions_unit",
     "total_scope_3_mbm_emissions_value", "total_scope_3_mbm_emissions_unit",
+  ]
+
+  # The Bedrock caller export rides on the same bucket and prefix, so it needs no grant either.
+  create_bedrock_caller_export = local.create_export && var.bedrock_caller_export_name != ""
+
+  # The COST_AND_USAGE_REPORT columns Costfluent splits Bedrock cost by caller with, as the CUR 2.0
+  # data dictionary names them (table-dictionary-cur2-line-item). The CloudFormation template
+  # selects the same list.
+  bedrock_caller_columns = [
+    "line_item_usage_start_date", "line_item_usage_account_id", "line_item_product_code",
+    "line_item_usage_type", "line_item_operation", "line_item_line_item_type",
+    "line_item_unblended_cost", "line_item_resource_id", "line_item_iam_principal", "tags",
   ]
 }
 
@@ -261,7 +273,7 @@ resource "aws_bcmdataexports_export" "focus" {
       query_statement = "SELECT ${join(", ", local.focus_columns)} FROM FOCUS_1_2_AWS"
       table_configurations = {
         FOCUS_1_2_AWS = {
-          TIME_GRANULARITY = "DAILY"
+          TIME_GRANULARITY = var.time_granularity
         }
       }
     }
@@ -343,6 +355,68 @@ resource "aws_bcmdataexports_export" "carbon" {
     precondition {
       condition     = var.carbon_export_name != var.export_name
       error_message = "carbon_export_name must differ from export_name: both exports live in one account, where an export name is unique."
+    }
+  }
+
+  depends_on = [aws_s3_bucket_policy.export]
+}
+
+# Amazon Bedrock's cost and usage by the IAM principal that called the model, daily, in the bucket
+# and under the prefix the FOCUS export uses. Costfluent reads it only to split the FOCUS export's
+# Bedrock rows by caller. A table configuration cannot change once the export exists, so the
+# caller identity and the resource IDs are set from the start. Set bedrock_caller_export_name = ""
+# to skip it.
+resource "aws_bcmdataexports_export" "bedrock_callers" {
+  count = local.create_bedrock_caller_export ? 1 : 0
+
+  export {
+    name        = var.bedrock_caller_export_name
+    description = "Amazon Bedrock cost by caller for Costfluent."
+
+    data_query {
+      query_statement = "SELECT ${join(", ", local.bedrock_caller_columns)} FROM COST_AND_USAGE_REPORT WHERE line_item_product_code IN ('AmazonBedrock', 'AmazonBedrockService', 'AmazonBedrockFoundationModels')"
+      table_configurations = {
+        COST_AND_USAGE_REPORT = {
+          TIME_GRANULARITY                      = "DAILY"
+          INCLUDE_RESOURCES                     = "TRUE"
+          INCLUDE_IAM_PRINCIPAL_DATA            = "TRUE"
+          INCLUDE_SPLIT_COST_ALLOCATION_DATA    = "FALSE"
+          INCLUDE_MANUAL_DISCOUNT_COMPATIBILITY = "FALSE"
+        }
+      }
+    }
+
+    destination_configurations {
+      s3_destination {
+        s3_bucket = var.cost_export_bucket_name
+        s3_prefix = var.export_prefix
+        s3_region = var.cost_export_bucket_region
+
+        s3_output_configurations {
+          overwrite   = "OVERWRITE_REPORT"
+          format      = "TEXT_OR_CSV"
+          compression = "GZIP"
+          output_type = "CUSTOM"
+        }
+      }
+    }
+
+    refresh_cadence {
+      frequency = "SYNCHRONOUS"
+    }
+  }
+
+  tags = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = data.aws_region.current.region == "us-east-1"
+      error_message = "AWS Data Exports runs in us-east-1: configure this module's aws provider with region = \"us-east-1\". The export bucket may be elsewhere through cost_export_bucket_region."
+    }
+
+    precondition {
+      condition     = var.bedrock_caller_export_name != var.export_name && var.bedrock_caller_export_name != var.carbon_export_name
+      error_message = "bedrock_caller_export_name must differ from export_name and carbon_export_name: the exports live in one account, where an export name is unique."
     }
   }
 
