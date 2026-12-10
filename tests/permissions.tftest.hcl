@@ -25,7 +25,7 @@ run "the_role_carries_only_its_inline_policies" {
 
   assert {
     condition = sort(flatten([
-      for policy in concat([aws_iam_role_policy.costfluent_cost_read], aws_iam_role_policy.costfluent_export_read) : [
+      for policy in concat([aws_iam_role_policy.costfluent_cost_read], aws_iam_role_policy.costfluent_export_read, aws_iam_role_policy.costfluent_cloudwatch_read) : [
         for statement in jsondecode(policy.policy).Statement : statement.Sid
       ]
       ])) == sort([
@@ -43,5 +43,38 @@ run "the_role_carries_only_its_inline_policies" {
   assert {
     condition     = length(aws_iam_role.costfluent.managed_policy_arns) == 0
     error_message = "The role must carry no managed policy: every action it holds is granted by its inline policies, which Costfluent's build checks against what the backend calls."
+  }
+}
+
+run "cloudwatch_metrics_adds_only_the_metrics_read" {
+  command = apply
+
+  variables {
+    cloudwatch_metrics = true
+  }
+
+  assert {
+    condition = sort(flatten([
+      for policy in concat([aws_iam_role_policy.costfluent_cost_read], aws_iam_role_policy.costfluent_export_read, aws_iam_role_policy.costfluent_cloudwatch_read) : [
+        for statement in jsondecode(policy.policy).Statement : statement.Sid
+      ]
+      ])) == sort([
+      "CostExplorerReadOnly",
+      "CostExplorerCommitmentsReadOnly",
+      "OrganizationsReadOnly",
+      "CostOptimizationHubReadOnly",
+      "CreditsReadOnly",
+      "ExportBucketList",
+      "ExportObjectRead",
+      "CloudWatchMetricsReadOnly",
+    ])
+    error_message = "cloudwatch_metrics must add the CloudWatchMetricsReadOnly statement and nothing else."
+  }
+
+  assert {
+    condition = flatten([
+      for statement in jsondecode(aws_iam_role_policy.costfluent_cloudwatch_read[0].policy).Statement : statement.Action
+    ]) == ["cloudwatch:GetMetricData"]
+    error_message = "The opt-in statement must grant cloudwatch:GetMetricData alone: Costfluent never lists metrics or reads statistics another way."
   }
 }

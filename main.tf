@@ -3,7 +3,8 @@
 #
 # Costfluent assumes this role from its connector role, proving intent with the external ID that
 # Costfluent issues to your organization (the costfluent_aws_provider_info data source). The role
-# can read Cost Explorer, list the organization's accounts, and read the export bucket; nothing
+# can read Cost Explorer, list the organization's accounts, and read the export bucket, and, only
+# when cloudwatch_metrics is true, the CloudWatch metrics members bind to business metrics; nothing
 # else. Every action granted here is one the Costfluent backend calls, and Costfluent's own build
 # fails when the two differ.
 
@@ -155,6 +156,30 @@ resource "aws_iam_role_policy" "costfluent_cost_read" {
         # their remaining amounts and expiry, read once a day into the connection's Credits card.
         # The action has no resource type, so "*" is the only resource it accepts.
         Action   = ["billing:GetCredits"]
+        Resource = "*"
+      },
+    ]
+  })
+}
+
+# Opt-in, off by default: GetMetricData reads every metric in the account, which is wider than the
+# cost data this module exists to share, so a customer turns it on deliberately.
+resource "aws_iam_role_policy" "costfluent_cloudwatch_read" {
+  count = var.cloudwatch_metrics ? 1 : 0
+
+  name = "CostfluentCloudWatchRead"
+  role = aws_iam_role.costfluent.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "CloudWatchMetricsReadOnly"
+        Effect = "Allow"
+        # Daily aggregates of the CloudWatch metrics a member binds to a business metric, one call
+        # a day per binding; Costfluent reads no other metric. Classic metrics have no resource
+        # type, so "*" is the only resource the action accepts for them.
+        Action   = ["cloudwatch:GetMetricData"]
         Resource = "*"
       },
     ]
