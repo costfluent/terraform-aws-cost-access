@@ -115,6 +115,13 @@ variable "bedrock_caller_export_name" {
   }
 }
 
+variable "cloudwatch_metrics" {
+  description = "true grants the role cloudwatch:GetMetricData, which reads every CloudWatch metric in the account; Costfluent calls it only for the metrics a member binds to a business metric. Off by default, so a role keeps exactly its cost reads until you opt in."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "role_name" {
   description = "Name of the IAM role Costfluent assumes."
   type        = string

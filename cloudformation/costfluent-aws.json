@@ -40,6 +40,14 @@
             "ExportPrefix",
             "ExportExists"
           ]
+        },
+        {
+          "Label": {
+            "default": "Business metrics"
+          },
+          "Parameters": [
+            "CloudWatchMetrics"
+          ]
         }
       ]
     }
@@ -147,6 +155,15 @@
     "ExportExists": {
       "Type": "String",
       "Description": "true reads a Data Export you already deliver to s3://<BucketName>/<ExportPrefix>/<ExportName>/ instead of creating one, and needs BucketExists true. It must be FOCUS 1.2 with AWS columns, every column, daily or hourly.",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Default": "false"
+    },
+    "CloudWatchMetrics": {
+      "Type": "String",
+      "Description": "true also grants the role cloudwatch:GetMetricData, which reads every CloudWatch metric in this account; Costfluent calls it only for the metrics a member binds to a business metric. false keeps the role to its cost reads.",
       "AllowedValues": [
         "true",
         "false"
@@ -297,6 +314,14 @@
           ]
         }
       ]
+    },
+    "ReadCloudWatchMetrics": {
+      "Fn::Equals": [
+        {
+          "Ref": "CloudWatchMetrics"
+        },
+        "true"
+      ]
     }
   },
   "Resources": {
@@ -411,6 +436,29 @@
               "Resource": {
                 "Fn::Sub": "arn:${AWS::Partition}:s3:::${BucketName}/${ExportPrefix}/*"
               }
+            }
+          ]
+        }
+      }
+    },
+    "CostfluentCloudWatchRead": {
+      "Type": "AWS::IAM::RolePolicy",
+      "Condition": "ReadCloudWatchMetrics",
+      "Properties": {
+        "RoleName": {
+          "Ref": "CostfluentRole"
+        },
+        "PolicyName": "CostfluentCloudWatchRead",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "CloudWatchMetricsReadOnly",
+              "Effect": "Allow",
+              "Action": [
+                "cloudwatch:GetMetricData"
+              ],
+              "Resource": "*"
             }
           ]
         }

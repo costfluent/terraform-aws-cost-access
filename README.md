@@ -78,6 +78,7 @@ the bucket into the console.
 | `time_granularity` | `DAILY` or `HOURLY`: how finely the FOCUS export the module creates prices each line. Hourly holds up to 24 times the rows. | `string` | `"DAILY"` |
 | `carbon_export_name` | Name of the carbon emissions Data Export. Empty creates none. | `string` | `"costfluent-carbon"` |
 | `bedrock_caller_export_name` | Name of the Amazon Bedrock caller Data Export. Empty creates none. | `string` | `"costfluent-bedrock-callers"` |
+| `cloudwatch_metrics` | `true` grants `cloudwatch:GetMetricData`, which reads every CloudWatch metric in the account; Costfluent calls it only for the metrics a member binds to a business metric. | `bool` | `false` |
 | `role_name` | Name of the IAM role. | `string` | `"CostfluentBillingRole"` |
 | `role_path` | Path of the IAM role, for guardrails that require one; the role ARN carries it. | `string` | `"/"` |
 | `role_permissions_boundary_arn` | IAM managed policy set as the role's permissions boundary; it must allow the role's reads. Null sets none. | `string` | `null` |
@@ -107,6 +108,7 @@ your organization's external ID, and Costfluent adds the external ID itself.
 | `cost-optimization-hub:ListRecommendations` | `*` | The rightsizing, idle, upgrade and commitment purchase recommendations Cost Optimization Hub computes, read daily into **Savings**. |
 | `cost-optimization-hub:ListEnrollmentStatuses` | `*` | Whether the account is enrolled in Cost Optimization Hub, so a hub that is not turned on shows as the step that turns it on rather than as a refused permission. |
 | `billing:GetCredits` | `*` | The credits AWS has granted the account, or in a management account its organization, with their remaining amounts and expiry, read daily into the connection's **Credits** card. |
+| `cloudwatch:GetMetricData` | `*` | Daily aggregates of the CloudWatch metrics a member binds to a business metric, one call a day per binding; only when `cloudwatch_metrics` is true. |
 | `s3:ListBucket` | the export bucket | Finds the export's delivery for each month. |
 | `s3:GetObject` | the export bucket's objects under `export_prefix` (`costfluent/` by default) | Reads that delivery. |
 
@@ -120,7 +122,11 @@ when the module is given an export bucket. The role reads object contents only u
 prefix, `export_prefix`; it lists the whole bucket, which shows key names but not contents, because
 S3 tells a role that may list the bucket that a month not yet delivered is missing (404) rather than
 forbidden (403), and Costfluent reads Cost Explorer for that month instead. On a bucket you share
-with other tools, the role therefore sees their key names, never their files. The role is assumable only by the principal in
+with other tools, the role therefore sees their key names, never their files. `cloudwatch:GetMetricData`
+is granted only when `cloudwatch_metrics` is true; classic CloudWatch metrics have no resource-level
+permissions, so `*` is the only resource it accepts, and it reads every metric in the account, which
+is why it is off by default. Costfluent calls it only for the metrics a member binds to a business
+metric, and a role without it keeps every other read. The role is assumable only by the principal in
 `costfluent_principal_arn`, and only with your organization's external ID.
 
 ## The exports
