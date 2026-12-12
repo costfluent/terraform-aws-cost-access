@@ -60,7 +60,7 @@ resource "costfluent_provider" "aws" {
 `costfluent_provider` retries for up to three minutes while the new role propagates through IAM.
 
 Without the Costfluent provider, copy the principal ARN and external ID from the Costfluent console
-(**Connect AWS → More connection options → Terraform**), apply, and paste `credentials_json` and
+(**Connect AWS → Other ways to connect → Terraform**), apply, and paste `credentials_json` and
 the bucket into the console.
 
 ## Inputs
