@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Grants Costfluent read-only access to this account's cost data and, in a management account, creates the FOCUS 1.2, carbon emissions and Amazon Bedrock caller Data Exports Costfluent reads, in a bucket the stack creates or one you already have. Costfluent issues every parameter; open it from the Costfluent console.",
+  "Description": "Grants Costfluent read-only access to this account's cost data and, in a management account, creates the FOCUS 1.2, carbon emissions, Amazon Bedrock caller and, when asked, Kubernetes split Data Exports Costfluent reads, in a bucket the stack creates or one you already have. Costfluent issues every parameter; open it from the Costfluent console.",
   "Metadata": {
     "AWS::CloudFormation::Interface": {
       "ParameterGroups": [
@@ -27,7 +27,8 @@
             "CarbonExportName",
             "CreateCarbonExport",
             "BedrockCallerExportName",
-            "CreateBedrockCallerExport"
+            "CreateBedrockCallerExport",
+            "CreateKubernetesSplitExport"
           ]
         },
         {
@@ -71,7 +72,7 @@
     "PingbackTopicArn": {
       "Type": "String",
       "Description": "Where the stack tells Costfluent the role is ready.",
-      "AllowedPattern": "^arn:aws[a-z-]*:sns:us-east-1:[0-9]{12}:.+$"
+      "AllowedPattern": "^arn:aws[a-z-]*:sns:(us-east-1|eusc-de-east-1):[0-9]{12}:.+$"
     },
     "CreateCostExport": {
       "Type": "String",
@@ -131,6 +132,15 @@
       ],
       "Default": "true"
     },
+    "CreateKubernetesSplitExport": {
+      "Type": "String",
+      "Description": "true to also export Amazon EKS and Amazon ECS cost split by pod and task (CUR 2.0 with split cost allocation data), named ExportName plus -k8s, so ExportName may hold at most 124 characters. It delivers rows once split cost allocation data is turned on for EKS or ECS in the management account's Cost Management preferences; for ECS, services and tasks also need enableECSManagedTags and the aws:ecs:serviceName cost allocation tag activated. false to skip it.",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Default": "false"
+    },
     "BucketExists": {
       "Type": "String",
       "Description": "true delivers the exports to the bucket you already have in this account, named in BucketName and in BucketRegion, instead of creating one. The stack does not change that bucket's policy: for a new export it must already let AWS Data Exports deliver, as the Costfluent docs show.",
@@ -176,14 +186,26 @@
       "Assertions": [
         {
           "Assert": {
-            "Fn::Equals": [
+            "Fn::Or": [
               {
-                "Ref": "AWS::Region"
+                "Fn::Equals": [
+                  {
+                    "Ref": "AWS::Region"
+                  },
+                  "us-east-1"
+                ]
               },
-              "us-east-1"
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "AWS::Region"
+                  },
+                  "eusc-de-east-1"
+                ]
+              }
             ]
           },
-          "AssertDescription": "Create this stack in us-east-1: AWS Data Exports and the Costfluent pingback run there."
+          "AssertDescription": "Create this stack in us-east-1, or in eusc-de-east-1 in the AWS European Sovereign Cloud: AWS Data Exports and the Costfluent pingback run there."
         }
       ]
     },
@@ -235,12 +257,31 @@
     }
   },
   "Conditions": {
-    "CreateExport": {
+    "IsEusc": {
       "Fn::Equals": [
         {
-          "Ref": "CreateCostExport"
+          "Ref": "AWS::Partition"
         },
-        "true"
+        "aws-eusc"
+      ]
+    },
+    "CreateExport": {
+      "Fn::And": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "CreateCostExport"
+            },
+            "true"
+          ]
+        },
+        {
+          "Fn::Not": [
+            {
+              "Condition": "IsEusc"
+            }
+          ]
+        }
       ]
     },
     "CreateCarbon": {
@@ -285,6 +326,21 @@
         }
       ]
     },
+    "CreateKubernetesSplit": {
+      "Fn::And": [
+        {
+          "Condition": "CreateExport"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "CreateKubernetesSplitExport"
+            },
+            "true"
+          ]
+        }
+      ]
+    },
     "CreateBucket": {
       "Fn::And": [
         {
@@ -316,11 +372,22 @@
       ]
     },
     "ReadCloudWatchMetrics": {
-      "Fn::Equals": [
+      "Fn::And": [
         {
-          "Ref": "CloudWatchMetrics"
+          "Fn::Equals": [
+            {
+              "Ref": "CloudWatchMetrics"
+            },
+            "true"
+          ]
         },
-        "true"
+        {
+          "Fn::Not": [
+            {
+              "Condition": "IsEusc"
+            }
+          ]
+        }
       ]
     }
   },
@@ -731,6 +798,61 @@
         }
       }
     },
+    "KubernetesSplitExport": {
+      "Type": "AWS::BCMDataExports::Export",
+      "Condition": "CreateKubernetesSplit",
+      "DependsOn": "ExportBucketReady",
+      "Properties": {
+        "Export": {
+          "Name": {
+            "Fn::Sub": "${ExportName}-k8s"
+          },
+          "Description": "Amazon EKS and Amazon ECS cost split by pod and task for Costfluent.",
+          "DataQuery": {
+            "QueryStatement": "SELECT bill_billing_period_start_date, bill_payer_account_id, line_item_usage_account_id, line_item_usage_start_date, line_item_line_item_type, line_item_operation, line_item_usage_type, line_item_resource_id, line_item_unblended_cost, line_item_currency_code, product_region_code, savings_plan_savings_plan_effective_cost, pricing_public_on_demand_cost, split_line_item_parent_resource_id, split_line_item_split_cost, split_line_item_net_split_cost, split_line_item_public_on_demand_split_cost, split_line_item_unused_cost, split_line_item_net_unused_cost, split_line_item_public_on_demand_unused_cost, resource_tags FROM COST_AND_USAGE_REPORT WHERE line_item_operation IN ('EKSPod-EC2', 'ECSTask-EC2', 'FargatePod', 'FargateTask')",
+            "TableConfigurations": {
+              "COST_AND_USAGE_REPORT": {
+                "TIME_GRANULARITY": "DAILY",
+                "INCLUDE_RESOURCES": "TRUE",
+                "INCLUDE_IAM_PRINCIPAL_DATA": "FALSE",
+                "INCLUDE_SPLIT_COST_ALLOCATION_DATA": "TRUE",
+                "INCLUDE_MANUAL_DISCOUNT_COMPATIBILITY": "FALSE"
+              }
+            }
+          },
+          "DestinationConfigurations": {
+            "S3Destination": {
+              "S3Bucket": {
+                "Fn::If": [
+                  "CreateBucket",
+                  {
+                    "Ref": "ExportBucket"
+                  },
+                  {
+                    "Ref": "BucketName"
+                  }
+                ]
+              },
+              "S3Prefix": {
+                "Ref": "ExportPrefix"
+              },
+              "S3Region": {
+                "Ref": "BucketRegion"
+              },
+              "S3OutputConfigurations": {
+                "Overwrite": "OVERWRITE_REPORT",
+                "Format": "TEXT_OR_CSV",
+                "Compression": "GZIP",
+                "OutputType": "CUSTOM"
+              }
+            }
+          },
+          "RefreshCadence": {
+            "Frequency": "SYNCHRONOUS"
+          }
+        }
+      }
+    },
     "CostfluentConnection": {
       "Type": "Custom::CostfluentConnection",
       "Properties": {
@@ -835,6 +957,15 @@
             },
             ""
           ]
+        },
+        "KubernetesSplitExportArn": {
+          "Fn::If": [
+            "CreateKubernetesSplit",
+            {
+              "Ref": "KubernetesSplitExport"
+            },
+            ""
+          ]
         }
       }
     }
@@ -875,6 +1006,13 @@
       "Description": "The Amazon Bedrock caller Data Export Costfluent reads.",
       "Value": {
         "Ref": "BedrockCallerExportName"
+      }
+    },
+    "KubernetesSplitExportName": {
+      "Condition": "CreateKubernetesSplit",
+      "Description": "The Kubernetes split Data Export Costfluent reads.",
+      "Value": {
+        "Fn::Sub": "${ExportName}-k8s"
       }
     }
   }

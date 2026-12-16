@@ -115,6 +115,13 @@ variable "bedrock_caller_export_name" {
   }
 }
 
+variable "kubernetes_split_export" {
+  description = "true creates a CUR 2.0 Data Export with split cost allocation data, named export_name plus \"-k8s\", beside the FOCUS export when cost_export_bucket_name is set, from which Costfluent shows Amazon EKS and Amazon ECS cost by cluster, namespace or ECS service. It delivers rows once split cost allocation data is turned on for EKS or ECS in the management account's Cost Management preferences; for ECS, services and tasks also need enableECSManagedTags and the aws:ecs:serviceName cost allocation tag activated. Off by default."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "cloudwatch_metrics" {
   description = "true grants the role cloudwatch:GetMetricData, which reads every CloudWatch metric in the account; Costfluent calls it only for the metrics a member binds to a business metric. Off by default, so a role keeps exactly its cost reads until you opt in."
   type        = bool

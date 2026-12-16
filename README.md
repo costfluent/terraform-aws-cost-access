@@ -78,6 +78,7 @@ the bucket into the console.
 | `time_granularity` | `DAILY` or `HOURLY`: how finely the FOCUS export the module creates prices each line. Hourly holds up to 24 times the rows. | `string` | `"DAILY"` |
 | `carbon_export_name` | Name of the carbon emissions Data Export. Empty creates none. | `string` | `"costfluent-carbon"` |
 | `bedrock_caller_export_name` | Name of the Amazon Bedrock caller Data Export. Empty creates none. | `string` | `"costfluent-bedrock-callers"` |
+| `kubernetes_split_export` | `true` creates the Kubernetes split Data Export, `export_name` plus `-k8s`, from which Costfluent shows Amazon EKS and Amazon ECS cost by cluster, namespace or service. | `bool` | `false` |
 | `cloudwatch_metrics` | `true` grants `cloudwatch:GetMetricData`, which reads every CloudWatch metric in the account; Costfluent calls it only for the metrics a member binds to a business metric. | `bool` | `false` |
 | `role_name` | Name of the IAM role. | `string` | `"CostfluentBillingRole"` |
 | `role_path` | Path of the IAM role, for guardrails that require one; the role ARN carries it. | `string` | `"/"` |
@@ -147,6 +148,17 @@ metric, and a role without it keeps every other read. The role is assumable only
   2026-04-08. A table configuration cannot change once an export exists, so applying this version
   over an earlier one adds a new export, and Costfluent learns its name from the `settings` output;
   `bedrock_caller_export_name = ""` leaves it out.
+- **Kubernetes split:** with `kubernetes_split_export = true` (in the template,
+  `CreateKubernetesSplitExport`), `COST_AND_USAGE_REPORT` (CUR 2.0) with split cost allocation data
+  and resource IDs, daily, CSV with GZIP, only the rows of Amazon EKS pods and Amazon ECS tasks on EC2
+  and Fargate and only the columns that place them, named `export_name` plus `-k8s` (so
+  `export_name` may hold at most 124 characters) in the same bucket and prefix, so the role needs no
+  further permission. Costfluent shows each cluster's instance cost by namespace or ECS service with
+  the unused part as idle capacity, beside the EC2 rows it divides and never added to them. It
+  delivers rows only once split cost allocation data is turned on for Amazon EKS or Amazon ECS in the
+  management account's Cost Management preferences, from that month on; for ECS, services and tasks
+  also need `enableECSManagedTags` and the `aws:ecs:serviceName` cost allocation tag activated.
+  Costfluent derives the export's name from `export_name`, so it needs no new setting.
 - **Bucket:** when the module creates it, private, public access blocked, SSE-S3, TLS required,
   and no expiry, so a later backfill still finds past months. Only AWS Data Exports may write to it.
 - **Timing:** AWS delivers the first export within 24 to 72 hours. Until then, and for months before
