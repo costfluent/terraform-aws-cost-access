@@ -71,6 +71,25 @@ locals {
     "line_item_usage_type", "line_item_operation", "line_item_line_item_type",
     "line_item_unblended_cost", "line_item_resource_id", "line_item_iam_principal", "tags",
   ]
+  # The Kubernetes split export rides on the same bucket and prefix too, under the FOCUS export's
+  # name plus "-k8s", which Costfluent derives rather than reads from the connection's settings.
+  create_kubernetes_split_export = local.create_export && var.kubernetes_split_export
+
+  # The COST_AND_USAGE_REPORT columns Costfluent reads an EKS pod's or ECS task's share of an
+  # instance from, as the CUR 2.0 data dictionary names them (table-dictionary-cur2-split-line-item).
+  # The CloudFormation template selects the same list.
+  kubernetes_split_columns = [
+    "bill_billing_period_start_date", "bill_payer_account_id",
+    "line_item_usage_account_id", "line_item_usage_start_date",
+    "line_item_line_item_type", "line_item_operation", "line_item_usage_type",
+    "line_item_resource_id", "line_item_unblended_cost", "line_item_currency_code",
+    "product_region_code", "savings_plan_savings_plan_effective_cost",
+    "pricing_public_on_demand_cost", "split_line_item_parent_resource_id",
+    "split_line_item_split_cost", "split_line_item_net_split_cost",
+    "split_line_item_public_on_demand_split_cost", "split_line_item_unused_cost",
+    "split_line_item_net_unused_cost",
+    "split_line_item_public_on_demand_unused_cost", "resource_tags",
+  ]
 }
 
 resource "aws_iam_role" "costfluent" {
@@ -380,6 +399,69 @@ resource "aws_bcmdataexports_export" "carbon" {
     precondition {
       condition     = var.carbon_export_name != var.export_name
       error_message = "carbon_export_name must differ from export_name: both exports live in one account, where an export name is unique."
+    }
+  }
+
+  depends_on = [aws_s3_bucket_policy.export]
+}
+
+# Amazon EKS pods' and Amazon ECS tasks' share of each EC2 instance, and their Fargate lines, daily,
+# with split cost allocation data, in the bucket and under the prefix the FOCUS export uses.
+# Costfluent reads it to show a cluster's cost by namespace or service. It delivers rows only once
+# split cost allocation data is turned on for EKS or ECS in Cost Management preferences of the
+# management account. A table configuration cannot change once the export exists, so the resource
+# IDs and the split data are set from the start.
+resource "aws_bcmdataexports_export" "kubernetes_split" {
+  count = local.create_kubernetes_split_export ? 1 : 0
+
+  export {
+    name        = "${var.export_name}-k8s"
+    description = "Amazon EKS and Amazon ECS cost split by pod and task for Costfluent."
+
+    data_query {
+      query_statement = "SELECT ${join(", ", local.kubernetes_split_columns)} FROM COST_AND_USAGE_REPORT WHERE line_item_operation IN ('EKSPod-EC2', 'ECSTask-EC2', 'FargatePod', 'FargateTask')"
+      table_configurations = {
+        COST_AND_USAGE_REPORT = {
+          TIME_GRANULARITY                      = "DAILY"
+          INCLUDE_RESOURCES                     = "TRUE"
+          INCLUDE_IAM_PRINCIPAL_DATA            = "FALSE"
+          INCLUDE_SPLIT_COST_ALLOCATION_DATA    = "TRUE"
+          INCLUDE_MANUAL_DISCOUNT_COMPATIBILITY = "FALSE"
+        }
+      }
+    }
+
+    destination_configurations {
+      s3_destination {
+        s3_bucket = var.cost_export_bucket_name
+        s3_prefix = var.export_prefix
+        s3_region = var.cost_export_bucket_region
+
+        s3_output_configurations {
+          overwrite   = "OVERWRITE_REPORT"
+          format      = "TEXT_OR_CSV"
+          compression = "GZIP"
+          output_type = "CUSTOM"
+        }
+      }
+    }
+
+    refresh_cadence {
+      frequency = "SYNCHRONOUS"
+    }
+  }
+
+  tags = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = data.aws_region.current.region == "us-east-1"
+      error_message = "AWS Data Exports runs in us-east-1: configure this module's aws provider with region = \"us-east-1\". The export bucket may be elsewhere through cost_export_bucket_region."
+    }
+
+    precondition {
+      condition     = length(var.export_name) <= 124
+      error_message = "kubernetes_split_export names its export export_name plus \"-k8s\", which must fit AWS's 128 characters: export_name may hold at most 124."
     }
   }
 
